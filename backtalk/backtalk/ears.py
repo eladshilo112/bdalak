@@ -354,7 +354,7 @@ class Ears:
         self.silence_frames = silence_ms // FRAME_MS
 
     def listen_once(self, gate=None, timeout_s: float | None = None,
-                    abort=None) -> str | None:
+                    abort=None, finish=None, on_transcribing=None) -> str | None:
         """Block until one utterance completes; return transcript
         (or None on timeout). An `abort` callable is checked every
         frame; returning True closes the mic and returns None, which
@@ -374,6 +374,9 @@ class Ears:
                 elapsed += FRAME_MS / 1000
                 if abort and abort():
                     return None
+                if finish and finish():
+                    if not in_utterance:return None
+                    break
                 if timeout_s and elapsed > timeout_s and not in_utterance:
                     return None
                 mono = block[:, 0].copy()
@@ -407,7 +410,9 @@ class Ears:
                             frames, ring = [], []
                             speech_run = speech_total = 0
                             continue
-                        return transcribe(np.concatenate(frames))
+                        break
+        if on_transcribing:on_transcribing()
+        return transcribe(np.concatenate(frames))
 
 
 def record_held(is_held, max_s: float = 60.0, min_s: float = 0.25) -> str | None:

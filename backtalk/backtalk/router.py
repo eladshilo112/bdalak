@@ -98,10 +98,15 @@ class RoutedBrain:
 
     async def route(self,text,metric):
         stripped=text.strip().rstrip(".!?").strip()
-        stripped=re.sub(r"^(?:היי |הי )?(?:בדלאק|bdalak|ג[׳'’]?א?רו+[וי]*ס)[, ]+","",stripped,flags=re.I).strip()
+        address=r"(?:א?בדלאק|בדאלק|bdalak)"
+        if re.fullmatch(address,stripped,re.I):
+            return "אני כאן."
+        stripped=re.sub(r"^(?:היי |הי )?(?:"+address+r"|ג[׳'’]?א?רו+[וי]*ס)[,?! .]+","",stripped,flags=re.I).strip()
+        if re.fullmatch(r"(?:היי|הי|שלום|אהלן|מה קורה|מה איתך|אתה שומע אותי|אתה פה)(?:[, ]+"+address+r")?",stripped,re.I):
+            return "אני כאן ושומע אותך."
         stripped=re.sub(r"^(בקש מ|שאל את |חוות דעת מ)קלאוד(?= )",r"\1קלוד",stripped)
         if stripped in {"איך קוראים לך","מה השם שלך","מי אתה"}:
-            return "קוראים לי בדלאק. באנגלית כותבים bdalak."
+            return "שלום, כאן בדלאק."
         if stripped in {"מה אתה יכול לעשות","מה הפקודות","עזרה"}:
             return "אפשר לבקש משימת מחשב, לפתוח יישום, להציג חלונות או כפתורים, לשמור ולתקן זיכרון, או לבקש חוות דעת מקלוד. לשימוש במודלים אמור דוח שימוש."
         if stripped in {"אילו יישומים זמינים","הצג יישומים"}:

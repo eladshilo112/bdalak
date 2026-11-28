@@ -1,6 +1,7 @@
 @echo off
-chcp 65001 >nul
-set "PYTHONUTF8=1"
-cd /d "%~dp0"
-"backtalk\.venv\Scripts\python.exe" -X utf8 "bdalak.py" %*
-if errorlevel 1 pause
+if not exist "%~dp0bdalak.exe" (
+  echo Run Install.cmd to build the desktop app.
+  pause
+  exit /b 1
+)
+start "" "%~dp0bdalak.exe"

@@ -67,6 +67,9 @@ _static_proc: subprocess.Popen | None = None
 
 def set_state(name: str):
     """Write the state. Never raises — the show must go on."""
+    if os.environ.get("BDALAK_DESKTOP")=="1" and name in ("speaking","idle","thinking"):
+        from backtalk.desktop_session import event
+        event("engine",{"speaking":"מדבר","idle":"מוכן","thinking":"מכין תשובה"}[name])
     try:
         with open(_STATE_FILE, "w") as f:
             f.write(name)

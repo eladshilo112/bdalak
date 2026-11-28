@@ -47,6 +47,9 @@ def run():
     parser.add_argument("--check",action="store_true",help="Check the real panel over loopback without opening a browser")
     parser.add_argument("--no-browser",action="store_true")
     args=parser.parse_args()
+    if not (args.hands or args.check or args.no_browser):
+        subprocess.Popen([str(ROOT/"bdalak.exe")],cwd=ROOT)
+        return
     if not args.check and (ROOT/"profile"/"sources.json").is_file():
         from backtalk.recall import Recall
         print("מעדכן את מקורות הזיכרון המקומיים…",flush=True)

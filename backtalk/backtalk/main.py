@@ -53,6 +53,7 @@ Flags:
 Say "goodbye <name>" / "end voice mode" to hang up. Ctrl-C works.
 """
 import asyncio
+import os
 import json
 import queue
 import re
@@ -62,6 +63,7 @@ import threading
 import time
 
 from backtalk import signals
+from backtalk.desktop_session import event as desktop_event
 from backtalk.router import RoutedBrain as WarmBrain
 from backtalk.config import CFG
 from backtalk.ears import (Ears, explain_audio_failure, record_held,
@@ -227,6 +229,7 @@ def make_permission_gate(mouth):
             log(f"[perm]   full command: {str((tool_input or {}).get('command', ''))[:2000]}")
         target = str(tool_input.get("file_path") or tool_input.get("command") or tool_input.get("url") or tool)
         log(f"[perm] {tool}: {target}")
+        desktop_event("permission",f"{tool}\n{target}\nאפשר להקליד או לומר מאשר, ביטול או פרטים.")
         action = {"Write":"לכתוב קובץ", "Edit":"לערוך קובץ", "Bash":"להריץ פקודה", "WebFetch":"לקרוא עמוד אינטרנט"}.get(tool, f"להשתמש בכלי {tool}")
         title = target.replace("\\\\", "/").rsplit("/",1)[-1] if tool in {"Write","Edit"} else target
         ask = f"אני מבקש {action}. {title[:120]}. אמור מאשר, ביטול או פרטים."
@@ -429,6 +432,7 @@ def _typed_reader_pipe(q: "queue.Queue[str]", fd: int):
         except OSError:
             return
         if not b:
+            if os.environ.get("BDALAK_DESKTOP")=="1":q.put("desktop:quit")
             return
         pend += b.decode("utf-8", "replace")
         while True:
@@ -601,6 +605,7 @@ async def speak_reply(brain: WarmBrain, mouth: Mouth, text: str):
         s = " ".join(raw.replace("`", "").split()).strip()
         if not s:
             return
+        desktop_event("assistant",s)
         if first:
             log(f"[{NAME}] ({time.time()-t0:.1f}s to first) {s}"
                 + (f"  <directions: {pending}>" if pending else ""))
@@ -659,7 +664,7 @@ async def amain():
             resume_id = None
 
     mouth = Mouth()
-    ears = Ears()
+    ears = Ears(silence_ms=900) if os.environ.get("BDALAK_DESKTOP") == "1" else Ears()
     brain = WarmBrain(model=model,
                       can_use_tool=make_permission_gate(mouth),
                       resume_id=resume_id)
@@ -845,6 +850,7 @@ async def amain():
         told apart from speech that began before the ask even existed."""
         nonlocal speak_task
         log(f"[you]    {text}")
+        desktop_event("user",text)
         # A pending spoken permission ask owns the next utterance IF
         # that utterance started after the ask was posed. Speech that
         # began earlier is the user interrupting the turn, not
@@ -936,6 +942,16 @@ async def amain():
         # callable closes the in-flight open mic promptly, and any
         # capture born under an old gen is discarded unprocessed.
         await ears_ready
+        if os.environ.get("BDALAK_DESKTOP")=="1":
+            from backtalk.desktop_session import run as run_desktop
+            def interrupt_desktop():
+                if speak_task and not speak_task.done() and not (_PERM["fut"] and not _PERM["fut"].done()):
+                    speak_task.cancel()
+            desktop_event("assistant", CFG["greeting"])
+            mouth.say(CFG["greeting"])
+            log("[backtalk] desktop ready for input")
+            await run_desktop(typed_q,ears,mouth,handle,interrupt_desktop)
+            return
         ptt = PTTListener(CFG["ptt_key"])
         mouth.say(CFG["greeting"])
         log("[backtalk] ready for input")
