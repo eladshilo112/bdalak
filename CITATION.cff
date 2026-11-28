@@ -1,0 +1,11 @@
+cff-version: 1.2.0
+message: "To cite the bdalak Hebrew Windows assistant, use this metadata. The component authors and licenses are credited in upstream.json."
+title: "בדלאק (bdalak)"
+type: software
+authors:
+  - family-names: Shilo
+    given-names: Elad
+    website: "https://github.com/eladshilo112"
+repository-code: "https://github.com/eladshilo112/bdalak"
+version: "1.0.3"
+date-released: 2026-11-28

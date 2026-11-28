@@ -29,7 +29,7 @@ def append(root,identifier,text):
             backups=Path(root)/"owner-backups"/identifier;backups.mkdir(parents=True,exist_ok=True)
             backup=backups/(hashlib.sha256(previous).hexdigest()+".md")
             if not backup.exists():backup.write_bytes(previous)
-            entry=f"\n\n{marker}\n{datetime.now(timezone.utc).isoformat(timespec='seconds')} · עדכון מבדלק שאושר בידי המשתמש\n\n{line}\n"
+            entry=f"\n\n{marker}\n{datetime.now(timezone.utc).isoformat(timespec='seconds')} · עדכון מבדלאק שאושר בידי המשתמש\n\n{line}\n"
             try:
                 f.write(entry.encode());f.flush()
                 import os

@@ -668,7 +668,7 @@ async def amain():
             if _MIC["mode"] == "open"
             else f"push-to-talk ({CFG['ptt_key']})")
     log(f"[backtalk] up — agent={NAME} dir={CFG['agent_dir']} "
-        f"model={brain.model} mic={mode} "
+        f"model={brain.model or 'Codex default'} mic={mode} "
         f"(say 'goodbye {NAME.lower()}' to hang up)")
     log("מכין את קודקס וטוען את מנוע התמלול העברי…")
 
