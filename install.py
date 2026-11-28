@@ -1,5 +1,9 @@
 """Set up a Hebrew Windows installation. Preserve existing user configuration."""
 import argparse
+import hashlib
+import io
+from urllib.request import urlopen
+from zipfile import ZipFile
 import json
 import os
 from pathlib import Path
@@ -13,11 +17,34 @@ def new_json(path,value):
     if not path.exists():
         with path.open("x",encoding="ascii") as f: json.dump(value,f,ensure_ascii=True,indent=2)
 
+def build_desktop():
+    version = "1.0.3537.50"
+    expected = "5ea526bbd728adda0da4d31219267e96460494a427e4894c4e09d9f320f4b9aa"
+    url = f"https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/{version}/microsoft.web.webview2.{version}.nupkg"
+    cache = ROOT/"desktop"/"webview-sdk"/f"{version}.nupkg"
+    package = cache.read_bytes() if cache.is_file() else b""
+    if hashlib.sha256(package).hexdigest() != expected:
+        with urlopen(url, timeout=90) as response:
+            package = response.read()
+        if hashlib.sha256(package).hexdigest() != expected:
+            raise ValueError("WebView2 SDK checksum mismatch")
+        cache.parent.mkdir(exist_ok=True)
+        cache.write_bytes(package)
+    assemblies = ["Microsoft.Web.WebView2.Core.dll","Microsoft.Web.WebView2.WinForms.dll"]
+    with ZipFile(io.BytesIO(package)) as sdk:
+        for member in ["lib/net462/"+name for name in assemblies]+["build/native/x64/WebView2Loader.dll"]:
+            (ROOT/Path(member).name).write_bytes(sdk.read(member))
+    compiler = Path(os.environ["WINDIR"])/"Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+    if not compiler.is_file():
+        raise RuntimeError("Windows x64 and .NET Framework 4.x are required")
+    refs = ["System.Windows.Forms.dll","System.Drawing.dll","System.Web.Extensions.dll"] + [str(ROOT/name) for name in assemblies]
+    sources = [str(ROOT/"desktop"/name) for name in ("Bdalak.cs","CircuitBoard.cs","HostMonitor.cs")]
+    subprocess.run([str(compiler),"/nologo","/target:winexe","/platform:x64","/optimize+","/codepage:65001",
+                    "/win32icon:"+str(ROOT/"desktop/bdalak-core.ico"),"/out:"+str(ROOT/"bdalak.exe"),
+                    *["/reference:"+ref for ref in refs],*sources],check=True)
+
 def install(existing_model=None):
-    compiler=Path(os.environ["WINDIR"])/"Microsoft.NET/Framework64/v4.0.30319/csc.exe"
-    if not compiler.exists():
-        compiler=Path(os.environ["WINDIR"])/"Microsoft.NET/Framework/v4.0.30319/csc.exe"
-    subprocess.run([str(compiler),"/nologo","/target:winexe","/optimize+","/codepage:65001","/reference:System.Windows.Forms.dll","/reference:System.Drawing.dll","/out:"+str(ROOT/"bdalak.exe"),str(ROOT/"desktop/Bdalak.cs")],check=True)
+    build_desktop()
     profile=ROOT/"profile"
     for p in [profile/"vault",ROOT/"signals",ROOT/"barehands/state"] :p.mkdir(parents=True,exist_ok=True)
     for file in ("voice-policy.txt","voice-schema.json","CLAUDE.md"):

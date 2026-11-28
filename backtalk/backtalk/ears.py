@@ -354,7 +354,7 @@ class Ears:
         self.silence_frames = silence_ms // FRAME_MS
 
     def listen_once(self, gate=None, timeout_s: float | None = None,
-                    abort=None, finish=None, on_transcribing=None) -> str | None:
+                    abort=None, finish=None, on_transcribing=None, on_ready=None) -> str | None:
         """Block until one utterance completes; return transcript
         (or None on timeout). An `abort` callable is checked every
         frame; returning True closes the mic and returns None, which
@@ -369,6 +369,7 @@ class Ears:
         elapsed = 0.0
 
         with _open_mic() as stream:
+            if on_ready:on_ready()
             while True:
                 block, _ = stream.read(FRAME_LEN)
                 elapsed += FRAME_MS / 1000
@@ -403,7 +404,7 @@ class Ears:
                         silence_run += 1
                     if silence_run >= self.silence_frames or \
                        len(frames) * FRAME_MS / 1000 > MAX_UTTER_S:
-                        if speech_total < 8:
+                        if speech_total < (4 if on_ready else 8):
                             # <240ms of actual speech: a noise blip, not
                             # a sentence — keep listening
                             in_utterance = False

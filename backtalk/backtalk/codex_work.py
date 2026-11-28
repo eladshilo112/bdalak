@@ -141,6 +141,12 @@ async def execute(task, root, gate, evidence, context=None, drive_read=None, gma
                     continue
                 p=m.get("params",{}); kind=m.get("method")
                 item=p.get("item",{})
+                tools={"commandExecution":"פקודת מחשב","mcpToolCall":"קריאה לכלי","fileChange":"שינוי קבצים","dynamicToolCall":"הפעלת כלי"}
+                if kind in ("item/started","item/completed") and item.get("type") in tools:
+                    from backtalk.activity import phase
+                    label=tools[item["type"]]
+                    if item.get("tool"):label+=" · "+str(item["tool"])[:80]
+                    phase(label if kind=="item/started" else "הסתיים שלב · "+label)
                 if kind=="item/started" and item.get("type")=="mcpToolCall":
                     pending_tools[item["id"]]=item
                 if kind=="item/completed": pending_tools.pop(item.get("id"),None)

@@ -950,7 +950,10 @@ async def amain():
             desktop_event("assistant", CFG["greeting"])
             mouth.say(CFG["greeting"])
             log("[backtalk] desktop ready for input")
-            await run_desktop(typed_q,ears,mouth,handle,interrupt_desktop)
+            def desktop_busy():
+                return ((speak_task and not speak_task.done() and not (_PERM["fut"] and not _PERM["fut"].done()))
+                        or mouth.speaking or not mouth._q.empty())
+            await run_desktop(typed_q,ears,mouth,handle,interrupt_desktop,desktop_busy)
             return
         ptt = PTTListener(CFG["ptt_key"])
         mouth.say(CFG["greeting"])

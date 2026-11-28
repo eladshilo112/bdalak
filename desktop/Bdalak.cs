@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.Drawing;
+using System.Threading.Tasks;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -14,12 +15,18 @@ sealed class BdalakWindow : Form
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr handle);
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr handle,int command);
     [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd,int attribute,ref int value,int size);
     const int TalkKey=1505;
-    readonly Color ink=Color.FromArgb(35,46,50), teal=Color.FromArgb(13,95,87);
+    readonly Color ink=Color.FromArgb(226,240,232), teal=Color.FromArgb(101,227,158);
+    readonly CircuitBoard board=new CircuitBoard();
+    readonly Button drawer=new Button(), tour=new Button(), monitor=new Button();
+    bool details, boardFullscreen;
+    FormWindowState previousWindow;
+    FormBorderStyle previousBorder;
     readonly Label title=new Label(), status=new Label(), hint=new Label();
     readonly RichTextBox history=new RichTextBox();
     readonly TextBox entry=new TextBox();
-    readonly Button listen=new Button(), send=new Button();
+    readonly Button listen=new Button(), send=new Button(), continuous=new Button();
     readonly string root=AppDomain.CurrentDomain.BaseDirectory;
     Process engine;
     bool ready,hotkey,recording,closing,finished;
@@ -29,19 +36,30 @@ sealed class BdalakWindow : Form
 
     BdalakWindow()
     {
-        Text="בדלאק"; StartPosition=FormStartPosition.CenterScreen;
+        Text="בדלאק"; StartPosition=FormStartPosition.CenterScreen;Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         AutoScaleMode=AutoScaleMode.None;
         using(var graphics=Graphics.FromHwnd(IntPtr.Zero)){scale=graphics.DpiX/96f;}
-        Size=new Size(Px(760),Px(610)); MinimumSize=new Size(Px(540),Px(420));
+        var work=Screen.FromPoint(Cursor.Position).WorkingArea;
+        MinimumSize=new Size(Math.Min(work.Width,Px(570)),Math.Min(work.Height,Px(370)));
+        Size=new Size(Math.Min(work.Width,Px(1040)),Math.Min(work.Height,Px(655)));
         Font=new Font("Segoe UI",11); RightToLeft=RightToLeft.Yes;
-        BackColor=Color.FromArgb(243,246,243); ForeColor=ink;
+        BackColor=Color.FromArgb(7,16,13); ForeColor=ink;
+        status.TextChanged+=(s,e)=>{
+            board.SetVoiceState(status.Text);
+            switch(status.Text){
+            case "מקשיב":board.Mode="listening";break;
+            case "מדבר":board.Mode="speaking";break;
+            case "מתמלל":case "מכין תשובה":board.Mode="thinking";break;
+            default:board.Mode="idle";break;
+            }
+        };
         title.Text="בדלאק"; title.Font=new Font("Segoe UI",24,FontStyle.Bold);
         title.TextAlign=ContentAlignment.MiddleRight;
         status.Text="מפעיל את השיחה…"; status.ForeColor=teal; status.TextAlign=ContentAlignment.MiddleLeft;
         status.AccessibleName="מצב בדלאק"; status.Name="VoiceStatus";
-        hint.Text="לחיצה על ‎Ctrl + Home‎ מתחילה האזנה. בדלאק עונה אחרי הפסקה בדיבור.";
-        hint.TextAlign=ContentAlignment.MiddleRight; hint.ForeColor=Color.FromArgb(60,78,78);
-        history.ReadOnly=true; history.BackColor=Color.White; history.ForeColor=ink;
+        hint.Text="‎Ctrl + Home‎";
+        hint.TextAlign=ContentAlignment.MiddleCenter; hint.ForeColor=Color.FromArgb(157,183,201);
+        history.ReadOnly=true; history.BackColor=Color.FromArgb(13,25,21); history.ForeColor=ink;
         history.BorderStyle=BorderStyle.FixedSingle; history.DetectUrls=false;
         history.RightToLeft=RightToLeft.Yes; history.SelectionAlignment=HorizontalAlignment.Right;
         history.Font=new Font("Segoe UI",13); history.AccessibleName="היסטוריית השיחה"; history.Name="ConversationHistory";
@@ -49,22 +67,77 @@ sealed class BdalakWindow : Form
         entry.Font=new Font("Segoe UI",13); entry.Name="MessageInput"; entry.AccessibleName="הודעה לבדלאק";
         entry.KeyDown+=(s,e)=>{if(e.KeyCode==Keys.Enter && !e.Shift){e.SuppressKeyPress=true;Submit();}};
         listen.Text="התחל להקשיב"; send.Text="שלח"; listen.Name="ListenButton"; send.Name="SendButton";
-        foreach(Button b in new[]{listen,send}){b.FlatStyle=FlatStyle.Flat;b.FlatAppearance.BorderSize=0;b.Cursor=Cursors.Hand;b.Enabled=false;}
-        listen.BackColor=teal;listen.ForeColor=Color.White;send.BackColor=Color.FromArgb(221,232,228);send.ForeColor=ink;
+        continuous.Text="שיחה רציפה";continuous.AccessibleName=continuous.Text;continuous.Click+=(s,e)=>{if(ready)Write("desktop:continuous");};
+        continuous.BackColor=Color.FromArgb(20,45,33);continuous.ForeColor=ink;
+        foreach(Button b in new[]{listen,send,continuous}){b.FlatStyle=FlatStyle.Flat;b.FlatAppearance.BorderSize=0;b.Cursor=Cursors.Hand;b.Enabled=false;}
+        entry.BackColor=Color.FromArgb(18,32,26);entry.ForeColor=ink;
+        listen.BackColor=teal;listen.ForeColor=BackColor;send.BackColor=Color.FromArgb(30,54,42);send.ForeColor=ink;
         listen.Click+=(s,e)=>Toggle();send.Click+=(s,e)=>Submit();
-        Controls.AddRange(new Control[]{title,status,hint,history,entry,listen,send});
-        Resize+=(s,e)=>Arrange(); Shown+=(s,e)=>{Arrange();StartEngine();};
+        drawer.Text="תמליל והקלדה";tour.Text="סיור בלוח";monitor.Text="הצג מדדים";
+        foreach(var b in new[]{drawer,tour,monitor}){b.FlatStyle=FlatStyle.Flat;b.FlatAppearance.BorderSize=0;b.BackColor=Color.FromArgb(18,36,27);b.ForeColor=ink;b.Cursor=Cursors.Hand;}
+        monitor.Click+=(s,e)=>board.SetMonitor(!board.MonitorOpen);
+        board.MonitorChanged=show=>monitor.Text=show?"הסתר מדדים":"הצג מדדים";
+        board.RequestTasks=()=>{if(ready)Write("desktop:monitor-tasks");};
+        drawer.Click+=(s,e)=>OpenDetails(!details);
+        tour.Click+=async(s,e)=>{if(board.Connected){await board.ExecuteScriptAsync("cine ? endCine() : startCine()");board.Focus();}};
+        board.Fullscreen=SetBoardFullscreen;
+        board.ToggleFullscreen=()=>SetBoardFullscreen(!boardFullscreen);
+        KeyPreview=true;
+        KeyDown+=(s,e)=>{if(e.KeyCode==Keys.F11 || (boardFullscreen && e.KeyCode==Keys.Escape)){
+            e.SuppressKeyPress=true;SetBoardFullscreen(e.KeyCode==Keys.Escape?false:!boardFullscreen);}};
+        board.Failed=message=>{Append("מערכת",message);OpenDetails(true);};
+        Controls.AddRange(new Control[]{board,title,status,hint,history,entry,listen,send,continuous,drawer,tour,monitor});
+        Resize+=(s,e)=>Arrange(); Shown+=async(s,e)=>{
+            Arrange();board.SetMonitor(true);StartEngine();
+            try{await board.Start();}
+            catch(Exception ex){board.Failed("לא ניתן לפתוח את לוח המעגלים. "+ex.Message);}
+        };
     }
     void Arrange()
     {
-        int w=ClientSize.Width,h=ClientSize.Height,p=Px(24);
-        title.SetBounds(w-Px(220)-p,Px(12),Px(220),Px(51));status.SetBounds(p,Px(20),Math.Max(Px(160),w-Px(285)),Px(35));
-        hint.SetBounds(p,Px(64),w-p*2,Px(32));history.SetBounds(p,Px(104),w-2*p,Math.Max(Px(58),h-Px(243)));
-        entry.SetBounds(p,h-Px(125),w-p*2,Px(56));listen.SetBounds(w-p-Px(148),h-Px(56),Px(148),Px(37));send.SetBounds(p,h-Px(56),Px(95),Px(37));
+        int w=ClientSize.Width,h=ClientSize.Height;
+        bool open=details && !boardFullscreen;
+        title.Visible=history.Visible=entry.Visible=send.Visible=open;
+        drawer.Visible=tour.Visible=listen.Visible=continuous.Visible=status.Visible=!boardFullscreen;
+        monitor.Visible=!boardFullscreen;
+        tour.Visible=!boardFullscreen && w>Px(745);
+        status.Visible=!boardFullscreen && w>Px(650);
+        hint.Visible=!boardFullscreen && w>Px(920);
+        int bar=boardFullscreen?0:Px(54);
+        int side=open?Math.Min(w/2,Px(350)):0;
+        board.SetBounds(0,0,w-side,h-bar);
+        int y=h-Px(43),p=Px(10);
+        listen.SetBounds(w-p-Px(112),y,Px(112),Px(33));
+        continuous.SetBounds(w-p-Px(228),y,Px(108),Px(33));
+        drawer.SetBounds(p,y,Px(112),Px(33)); tour.SetBounds(p+Px(118),y,Px(96),Px(33));
+        int monitorX=p+Px(tour.Visible?220:118);
+        monitor.SetBounds(monitorX,y,Px(111),Px(33));
+        status.SetBounds(monitorX+Px(117),y,Math.Min(Px(143),Math.Max(Px(65),w-monitorX-Px(375))),Px(33));
+        hint.SetBounds(w-Px(367),y,Px(122),Px(33));
+        if(open){
+            int x=w-side+p,cw=side-2*p;
+            title.Text="שיחה"; title.SetBounds(x,p,cw,Px(52));
+            history.SetBounds(x,Px(66),cw,Math.Max(Px(50),h-bar-Px(174)));
+            entry.SetBounds(x,h-bar-Px(99),cw,Px(50));
+            send.SetBounds(x,h-bar-Px(42),Px(85),Px(33));
+        }
+    }
+    void OpenDetails(bool show){
+        details=show;drawer.Text=show?"סגור תמליל":"תמליל והקלדה";
+        if(show && boardFullscreen)SetBoardFullscreen(false);
+        Arrange();if(show && ready)entry.Focus();
+    }
+    void SetBoardFullscreen(bool on){
+        if(boardFullscreen==on)return;
+        boardFullscreen=on;
+        if(on){previousWindow=WindowState;previousBorder=FormBorderStyle;FormBorderStyle=FormBorderStyle.None;WindowState=FormWindowState.Maximized;}
+        else{FormBorderStyle=previousBorder;WindowState=previousWindow;}
+        Arrange();
     }
     void Ui(Action a){if(IsDisposed||!IsHandleCreated)return;try{BeginInvoke(a);}catch(InvalidOperationException){}}
     void StartEngine()
     {
+        int dark=1;DwmSetWindowAttribute(Handle,20,ref dark,4);
         hotkey=RegisterHotKey(Handle,TalkKey,0x4002,0x24); // MOD_NOREPEAT | MOD_CONTROL, VK_HOME
         if(!hotkey)hint.Text="קיצור המקלדת תפוס ביישום אחר. אפשר להתחיל האזנה בכפתור.";
         var pi=new ProcessStartInfo(Path.Combine(root,@"backtalk\.venv\Scripts\python.exe"),"-X utf8 -u desktop_engine.py");
@@ -75,7 +148,7 @@ sealed class BdalakWindow : Form
         engine=new Process{StartInfo=pi,EnableRaisingEvents=true};
         engine.OutputDataReceived+=(s,e)=>{if(e.Data!=null)Ui(()=>Receive(e.Data));};
         engine.ErrorDataReceived+=(s,e)=>{if(!String.IsNullOrWhiteSpace(e.Data))lastError=e.Data;};
-        engine.Exited+=(s,e)=>Ui(()=>{finished=true;ready=false;send.Enabled=listen.Enabled=false;
+        engine.Exited+=(s,e)=>Ui(()=>{finished=true;ready=false;send.Enabled=listen.Enabled=false;board.EngineStopped();
             status.Text="השיחה הסתיימה";if(closing)Close();else if(engine.ExitCode!=0)
             {Append("מערכת",String.IsNullOrWhiteSpace(lastError)?"מנוע השיחה נעצר. בדוק אם כבר פתוחה שיחה.":lastError);}});
         try{engine.Start();engine.BeginOutputReadLine();engine.BeginErrorReadLine();}
@@ -109,13 +182,17 @@ sealed class BdalakWindow : Form
         var fields=line.Split('\t');if(fields.Length!=3)return;
         string value;try{value=Encoding.UTF8.GetString(Convert.FromBase64String(fields[2]));}catch(FormatException){return;}
         switch(fields[1]){
-        case "ready": ready=true; send.Enabled=listen.Enabled=true; status.Text=value;entry.Focus();break;
+        case "ready": ready=true; continuous.Enabled=send.Enabled=listen.Enabled=true; status.Text=value;if(board.MonitorOpen)Write("desktop:monitor-tasks");if(details)entry.Focus();else board.Focus();break;
+        case "monitor-command":board.SetMonitor(value=="open");break;
+        case "activity":board.SetActivity(value);break;
+        case "tasks":board.SetTasks(value);break;
+        case "continuous":continuous.Text=value=="on"?"הפסק שיחה רציפה":"שיחה רציפה";break;
         case "state":recording=value=="מקשיב"||value=="מתמלל";status.Text=value;listen.Text=value=="מקשיב"?"סיים הקלטה":"התחל להקשיב";break;
         case "engine":if(!recording&&ready)status.Text=value;break;
         case "user":recording=false;listen.Text="התחל להקשיב";Append("אתה",value);break;
         case "assistant":Append("בדלאק",value);break;
-        case "permission":Append("נדרש אישור",value);break;
-        case "error":recording=false;status.Text="דרושה תשומת לב";Append("מערכת",value);break;
+        case "permission":OpenDetails(true);Append("נדרש אישור",value);break;
+        case "error":OpenDetails(true);recording=false;status.Text="דרושה תשומת לב";Append("מערכת",value);break;
         }
     }
     protected override void WndProc(ref Message m)

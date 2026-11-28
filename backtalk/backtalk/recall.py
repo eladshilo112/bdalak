@@ -228,6 +228,29 @@ class Recall:
             tail=f.read().decode("utf8",errors="ignore")
         return SECRET.sub("[•••]",head+"\n"+tail[-2000:].strip())
 
+    def recent_owners(self, limit=3):
+        """Show only indexed task-owner files that are still readable on this host."""
+        if not self.db.is_file():return []
+        records=[]
+        with contextlib.closing(self.connect()) as c:
+            for path,thread in c.execute("SELECT path,thread FROM source WHERE kind='handoff' AND error IS NULL"):
+                p=Path(path)
+                try:
+                    records.append((p.stat().st_mtime,p,thread))
+                except (OSError,UnicodeError):continue
+        recent=[]
+        for stamp,path,thread in sorted(records,key=lambda item:item[0],reverse=True):
+            if len(recent)>=limit:break
+            try:
+                with path.open(encoding="utf-8-sig") as f:lines=f.read(4096).splitlines()
+            except (OSError,UnicodeError):continue
+            heading=next((s for s in lines if re.match(r"^#{1,3}\s+\S",s.strip())),None)
+            if not heading:
+                heading=next((s for s in lines if s.strip() and not s.lstrip().startswith(("<","---"))),path.stem)
+            title=SECRET.sub("[•••]",re.sub(r"<[^>]+>","",heading).strip("# \t"))
+            recent.append(dict(title=title or path.stem,modified=stamp,thread=thread,source=path.as_uri()))
+        return recent
+
     def owners(self,query):
         words=[s for s in re.findall(r"[^\W_]+",query.casefold()) if s not in STOP]
         if not words or not self.db.is_file(): return []
