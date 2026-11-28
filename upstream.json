@@ -1,0 +1,27 @@
+{
+  "backtalk": {
+    "url": "https://github.com/jaredrhod/backtalk",
+    "revision": "84b3a6cd321060cabb74aad6ebe794621cf99bd3",
+    "license": "AGPL-3.0-or-later"
+  },
+  "ai-visualizer": {
+    "url": "https://github.com/jaredrhod/ai-visualizer",
+    "revision": "6921e1d4b06bdd4a34c5264882d5257c4d5f70fd",
+    "license": "AGPL-3.0-or-later"
+  },
+  "barehands": {
+    "url": "https://github.com/jaredrhod/barehands",
+    "revision": "eb23bed2d772f9d5a24de26fb92f46c3c76d69cf",
+    "license": "AGPL-3.0-or-later"
+  },
+  "fullstack-agent": {
+    "url": "https://github.com/jaredrhod/fullstack-agent",
+    "revision": "5bb159f47dbd6fa8f108651d0532a43aef16346b",
+    "license": "AGPL-3.0-or-later"
+  },
+  "ai-memory-vault": {
+    "url": "https://github.com/jaredrhod/ai-memory-vault",
+    "revision": "659bba9c8b351c937dd393b3042801d1ff1b502c",
+    "license": "CC-BY-SA-4.0"
+  }
+}

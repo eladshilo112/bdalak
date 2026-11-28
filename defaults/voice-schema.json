@@ -1,0 +1,1 @@
+{"type": "object", "properties": {"kind": {"type": "string", "enum": ["answer", "work"]}, "speech": {"type": "string"}}, "required": ["kind", "speech"], "additionalProperties": false}
