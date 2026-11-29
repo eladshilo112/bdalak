@@ -1,6 +1,6 @@
 cff-version: 1.2.0
 message: "To cite the bdalak Hebrew Windows assistant, use this metadata. The component authors and licenses are credited in upstream.json."
-title: "בדלאק (bdalak)"
+title: "BDALAK"
 type: software
 authors:
   - family-names: Shilo

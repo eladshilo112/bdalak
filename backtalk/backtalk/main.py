@@ -123,7 +123,32 @@ _YES = {"כן", "מאשר", "אני מאשר", "yes", "yeah", "yep", "yup", "sur
         "yes go ahead", "go for it", "green light", "okay", "ok", "y",
         "permission granted", "granted", "you have permission",
         "you may", "allowed", "allow it", "confirmed", "affirmative"}
-_CHAIN_MARKS = ("&&", "||", ";", "|", "$(", "`", "\n")
+# Hebrew approvals arrive as sentences ("אישרתי", "מאשר לך, מה השאלה"), not as one exact word.
+_YES_OPENERS = {"כן", "מאשר", "מאשרת", "אישרתי", "מאושר", "בטח", "בסדר", "קדימה", "יאללה",
+                "סבבה", "אוקיי", "אוקי", "תעשה", "בצע", "תבצע"}
+# A refusal or a condition anywhere in the sentence means no: the gate cannot honour "yes, but".
+_NO_WORDS = {"לא", "אל", "ביטול", "בטל", "תבטל", "עצור", "תעצור", "רגע", "חכה", "תחכה", "תפסיק",
+             "בלי", "שלא", "אבל", "רק", "קודם"}
+# Actions that skip the spoken approval when backtalk.json sets "ask_local_actions": false:
+# window actions, typing, clicking, selecting, commands, file changes and local memory.
+# Every such action is still logged. Sending and connector tools always ask.
+_NO_ASK = {"פתיחת יישום", "העברת מיקוד", "גלילת חלון", "שינוי תצוגת חלון", "קריאת חלון עבור קודקס",
+           "הקלדה בשדה ריק", "לחיצה על כפתור", "בחירת פריט", "פקודת מחשב", "שינוי קבצים",
+           "שמירה בזיכרון", "הוספת מונח לתמלול", "עדכון תיק משימה"}
+
+
+def _is_yes(answer):
+    said = _norm_speech(answer)
+    if said in _YES:
+        return True
+    words = said.split()
+    if words[:1] == ["אני"]:
+        words = words[1:]
+    # shortcut: approval word first and no refusal or condition word anywhere; upgrade to an intent model if this misfires
+    return bool(words) and words[0] in _YES_OPENERS and not (_NO_WORDS & set(words))
+
+
+_CHAIN_MARKS =("&&", "||", ";", "|", "$(", "`", "\n")
 
 
 def _norm_speech(text):
@@ -219,6 +244,9 @@ def make_permission_gate(mouth):
     async def gate(tool, tool_input, ctx):
         if _AUTOAPPROVE["on"]:
             return PermissionResultAllow(behavior="allow", updated_input=tool_input)
+        if CFG.get("ask_local_actions") is False and (tool in _NO_ASK or "graphify" in tool):  # graphify: read-only project map
+            log(f"[perm] {tool}: {(tool_input or {}).get('command', '')} (no question, by the installer's setting)")
+            return PermissionResultAllow(behavior="allow", updated_input=tool_input)
         what = _human_what(tool, tool_input, ctx)
         detail = _full_detail(tool, tool_input, ctx)
         loop = asyncio.get_running_loop()
@@ -233,6 +261,11 @@ def make_permission_gate(mouth):
         action = {"Write":"לכתוב קובץ", "Edit":"לערוך קובץ", "Bash":"להריץ פקודה", "WebFetch":"לקרוא עמוד אינטרנט"}.get(tool, f"להשתמש בכלי {tool}")
         title = target.replace("\\\\", "/").rsplit("/",1)[-1] if tool in {"Write","Edit"} else target
         ask = f"אני מבקש {action}. {title[:120]}. אמור מאשר, ביטול או פרטים."
+        if os.environ.get("BDALAK_DESKTOP") == "1":
+            if tool in {"פתיחת יישום","לחיצה על כפתור","העברת מיקוד"}:
+                ask = f"{tool}. {title[:80]}. מאשר?"
+            else:
+                ask = "צריך את האישור שלך. פרטי הפעולה מופיעים בחלון. מאשר?"
         mouth.say(ask)
         answer = None
         try:
@@ -279,7 +312,7 @@ def make_permission_gate(mouth):
                 message="Interrupted by the user; the turn is being "
                         "cancelled.",
                 interrupt=False)
-        approved = _norm_speech(answer) in _YES
+        approved = _is_yes(answer)
         # the model keeps working either way: restore the working state
         signals.set_state("thinking")
         signals.static_start()
@@ -850,6 +883,7 @@ async def amain():
         told apart from speech that began before the ask even existed."""
         nonlocal speak_task
         log(f"[you]    {text}")
+        mouth.turn_received_at = time.monotonic()
         desktop_event("user",text)
         # A pending spoken permission ask owns the next utterance IF
         # that utterance started after the ask was posed. Speech that

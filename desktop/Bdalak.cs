@@ -36,7 +36,7 @@ sealed class BdalakWindow : Form
 
     BdalakWindow()
     {
-        Text="בדלאק"; StartPosition=FormStartPosition.CenterScreen;Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        Text="BDALAK"; StartPosition=FormStartPosition.CenterScreen;Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         AutoScaleMode=AutoScaleMode.None;
         using(var graphics=Graphics.FromHwnd(IntPtr.Zero)){scale=graphics.DpiX/96f;}
         var work=Screen.FromPoint(Cursor.Position).WorkingArea;
@@ -53,10 +53,10 @@ sealed class BdalakWindow : Form
             default:board.Mode="idle";break;
             }
         };
-        title.Text="בדלאק"; title.Font=new Font("Segoe UI",24,FontStyle.Bold);
+        title.Text="BDALAK"; title.Font=new Font("Segoe UI",24,FontStyle.Bold);
         title.TextAlign=ContentAlignment.MiddleRight;
         status.Text="מפעיל את השיחה…"; status.ForeColor=teal; status.TextAlign=ContentAlignment.MiddleLeft;
-        status.AccessibleName="מצב בדלאק"; status.Name="VoiceStatus";
+        status.AccessibleName="מצב BDALAK"; status.Name="VoiceStatus";
         hint.Text="‎Ctrl + Home‎";
         hint.TextAlign=ContentAlignment.MiddleCenter; hint.ForeColor=Color.FromArgb(157,183,201);
         history.ReadOnly=true; history.BackColor=Color.FromArgb(13,25,21); history.ForeColor=ink;
@@ -64,7 +64,7 @@ sealed class BdalakWindow : Form
         history.RightToLeft=RightToLeft.Yes; history.SelectionAlignment=HorizontalAlignment.Right;
         history.Font=new Font("Segoe UI",13); history.AccessibleName="היסטוריית השיחה"; history.Name="ConversationHistory";
         entry.Multiline=true; entry.AcceptsReturn=false; entry.RightToLeft=RightToLeft.Yes; entry.TextAlign=HorizontalAlignment.Left;
-        entry.Font=new Font("Segoe UI",13); entry.Name="MessageInput"; entry.AccessibleName="הודעה לבדלאק";
+        entry.Font=new Font("Segoe UI",13); entry.Name="MessageInput"; entry.AccessibleName="הודעה אל BDALAK";
         entry.KeyDown+=(s,e)=>{if(e.KeyCode==Keys.Enter && !e.Shift){e.SuppressKeyPress=true;Submit();}};
         listen.Text="התחל להקשיב"; send.Text="שלח"; listen.Name="ListenButton"; send.Name="SendButton";
         continuous.Text="שיחה רציפה";continuous.AccessibleName=continuous.Text;continuous.Click+=(s,e)=>{if(ready)Write("desktop:continuous");};
@@ -78,6 +78,8 @@ sealed class BdalakWindow : Form
         monitor.Click+=(s,e)=>board.SetMonitor(!board.MonitorOpen);
         board.MonitorChanged=show=>monitor.Text=show?"הסתר מדדים":"הצג מדדים";
         board.RequestTasks=()=>{if(ready)Write("desktop:monitor-tasks");};
+        board.OpenOwner=key=>{if(ready && System.Text.RegularExpressions.Regex.IsMatch(key,@"\A[0-9a-f]{10}\z"))Write("desktop:text:"+Convert.ToBase64String(Encoding.UTF8.GetBytes("פתח ריצה מקורית "+key)));};
+        board.Followup=value=>{if(ready && System.Text.RegularExpressions.Regex.IsMatch(value,@"^[0-9a-f]{10} [\s\S]{1,1800}$"))Write("desktop:text:"+Convert.ToBase64String(Encoding.UTF8.GetBytes("משימת המשך "+value)));};
         drawer.Click+=(s,e)=>OpenDetails(!details);
         tour.Click+=async(s,e)=>{if(board.Connected){await board.ExecuteScriptAsync("cine ? endCine() : startCine()");board.Focus();}};
         board.Fullscreen=SetBoardFullscreen;
@@ -183,14 +185,15 @@ sealed class BdalakWindow : Form
         string value;try{value=Encoding.UTF8.GetString(Convert.FromBase64String(fields[2]));}catch(FormatException){return;}
         switch(fields[1]){
         case "ready": ready=true; continuous.Enabled=send.Enabled=listen.Enabled=true; status.Text=value;if(board.MonitorOpen)Write("desktop:monitor-tasks");if(details)entry.Focus();else board.Focus();break;
-        case "monitor-command":board.SetMonitor(value=="open");break;
+        case "monitor-command":if(value=="manage")board.Manage();else board.SetMonitor(value=="open");break;
+        case "workloads":board.SetWorkloads(value);break;
         case "activity":board.SetActivity(value);break;
         case "tasks":board.SetTasks(value);break;
         case "continuous":continuous.Text=value=="on"?"הפסק שיחה רציפה":"שיחה רציפה";break;
         case "state":recording=value=="מקשיב"||value=="מתמלל";status.Text=value;listen.Text=value=="מקשיב"?"סיים הקלטה":"התחל להקשיב";break;
         case "engine":if(!recording&&ready)status.Text=value;break;
         case "user":recording=false;listen.Text="התחל להקשיב";Append("אתה",value);break;
-        case "assistant":Append("בדלאק",value);break;
+        case "assistant":Append("BDALAK",value);break;
         case "permission":OpenDetails(true);Append("נדרש אישור",value);break;
         case "error":OpenDetails(true);recording=false;status.Text="דרושה תשומת לב";Append("מערכת",value);break;
         }

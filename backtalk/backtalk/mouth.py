@@ -322,6 +322,13 @@ def synth_stream(text: str, timeout: float = 30.0):
     """One sentence -> yields (sample_rate, pcm_chunk) as the TTS
     renders. ElevenLabs when configured, Kokoro otherwise — and Kokoro
     as the fallback on ANY ElevenLabs failure. Degrade, never mute."""
+    if CFG.get("voice") == "local-tone":
+        from backtalk.local_tone import speak
+        text = re.sub(r"(?:https?://|file:///|codex://)[^\s]+","המקור בחלון",text)
+        text = re.sub(r"(?i)\b[A-Z]:[\\/][^\n]+","הנתיב מופיע בחלון",text)
+        for sentence in split_sentences(text):
+            yield speak(sentence, CFG)
+        return
     if CFG.get("voice") in ("windows-asaf","local-personal"):
         from backtalk.windows_hebrew import synthesize
         # Source URLs stay readable in the console. Speaking their paths obscures the answer.
@@ -425,7 +432,6 @@ class Mouth:
             self._speaking.set()
             self.ducker.speech_start()
             signals.static_stop()     # thinking sound dies when speech starts
-            signals.set_state("speaking")
             try:
                 self._play_stream(sentence, directions)
             except Exception as e:
@@ -515,11 +521,21 @@ class Mouth:
                 from backtalk import signals as _sig
                 _sig.direction(directions)
 
+            announced=False
             def _write(pcm):
+                nonlocal announced
                 for i in range(0, len(pcm), block):
                     if self._stop.is_set():
                         return False
                     out.write(pcm[i:i + block])
+                    if not announced:
+                        import time
+                        announced=True
+                        signals.set_state("speaking")
+                        received=getattr(self,"turn_received_at",None)
+                        if received is not None:
+                            log(f"[audio] first output block after {time.monotonic()-received:.2f}s from accepted input")
+                            self.turn_received_at=None
                     # Re-check after the blocking write: a barge-in
                     # landing mid-block must not let feed_waveform
                     # re-assert "speaking" over a fresh "listening".

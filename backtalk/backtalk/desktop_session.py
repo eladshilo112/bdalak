@@ -3,6 +3,7 @@ import asyncio
 import base64
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -12,6 +13,8 @@ output_lock=threading.Lock()
 
 def event(kind,value):
     if os.environ.get("BDALAK_DESKTOP")=="1":
+        # The name is always shown as BDALAK. Speech keeps its own Hebrew form.
+        if kind not in ("workloads","tasks"): value=re.sub(r"א?בדלאק|בדאלק","BDALAK",str(value))
         data=base64.b64encode(str(value).encode("utf8")).decode("ascii")
         with output_lock:
             output.write("@bdalak\t"+kind+"\t"+data+"\n")
@@ -26,6 +29,13 @@ async def run(typed_q,ears,mouth,handle,interrupt,busy):
     started=0
     continuous=False
     owner_lookup=None
+    async def supervise():
+        from backtalk.work_supervisor import snapshot
+        while True:
+            snapshot_data=await asyncio.to_thread(snapshot)
+            event("workloads",json.dumps(snapshot_data,ensure_ascii=False))
+            await asyncio.sleep(30)
+    supervisor=asyncio.create_task(supervise())
     async def read_owners():
         from backtalk.config import CFG
         from backtalk.recall import Recall
@@ -102,5 +112,6 @@ async def run(typed_q,ears,mouth,handle,interrupt,busy):
                     event("continuous","off")
                     event("state","לא נקלט דיבור. אפשר לנסות שוב.")
     finally:
+        supervisor.cancel()
         abort.set()
         typed_q.put("desktop:quit")

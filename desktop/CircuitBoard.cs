@@ -23,6 +23,12 @@ sealed class CircuitBoard : WebView2
     public Action<string> Failed;
     public Action<bool> MonitorChanged;
     public Action RequestTasks;
+    public Action<string> Followup;
+    public Action<string> OpenOwner;
+    object workloads;
+    public void SetWorkloads(string raw){workloads=json.DeserializeObject(raw);PublishWorkloads();}
+    void PublishWorkloads(){if(Connected && !IsDisposed && CoreWebView2!=null && workloads!=null)CoreWebView2.PostWebMessageAsJson(json.Serialize(new{kind="workloads",data=workloads}));}
+    public void Manage(){SetMonitor(true);if(Connected)CoreWebView2.PostWebMessageAsJson("{\"kind\":\"manage\"}");}
     public bool MonitorOpen { get; private set; }
     readonly System.Windows.Forms.Timer monitorTimer=new System.Windows.Forms.Timer { Interval=2000 };
     HostMonitor sampler=new HostMonitor();
@@ -86,6 +92,8 @@ sealed class CircuitBoard : WebView2
             if(command=="toggle-screen" && ToggleFullscreen!=null)ToggleFullscreen();
             else if(command=="exit-screen" && Fullscreen!=null)Fullscreen(false);
             else if(command=="close-monitor")SetMonitor(false);
+            else if(command.StartsWith("followup:") && command.Length<=1925 && Followup!=null)Followup(command.Substring(9));
+            else if(command.StartsWith("open-owner:") && OpenOwner!=null)OpenOwner(command.Substring(11));
         };
         await CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(
             "addEventListener('keydown',e=>{if(e.code==='KeyF'||e.code==='F11'||e.code==='Escape'){e.preventDefault();e.stopImmediatePropagation();chrome.webview.postMessage(e.code==='Escape'?'exit-screen':'toggle-screen');}},true)");
@@ -111,7 +119,9 @@ sealed class CircuitBoard : WebView2
             Connected=live=="true";
             if(Connected){
                 await ExecuteScriptAsync(File.ReadAllText(Path.Combine(root,@"desktop\monitor.js"),Encoding.UTF8));
+                await ExecuteScriptAsync(File.ReadAllText(Path.Combine(root,@"desktop\workloads.js"),Encoding.UTF8));
                 SendMonitor();
+                PublishWorkloads();
             }
             if(!Connected && Failed!=null)Failed("לוח המעגלים לא נטען");
         };

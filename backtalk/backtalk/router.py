@@ -8,11 +8,16 @@ import shutil
 import subprocess
 import time
 
-from backtalk import windows_apps, activity
-from backtalk.codex_work import execute
+from backtalk import windows_apps
+from backtalk import desktop_commands
+from backtalk.codex_work import execute, codex_cli
 from backtalk.config import CFG
 from backtalk.journal import Journal, normalize
 from backtalk.vlog import log
+from backtalk import activity
+
+RELAY_COMMANDS=("מה רץ עכשיו","מה דורש טיפול","מה השתנה בריצות","מה על הפרק","מצב תהליך ","כיסוי שיחות","מצב קודקס","מצב קלוד קוד",
+    "הצג חלונות","פתח ","עבור לחלון ","מה כתוב בחלון ","הצג כפתורים בחלון ","לחץ על ","הקלד ","גלול ")
 
 class RoutedBrain:
     def __init__(self,model=None,can_use_tool=None,resume_id=None):
@@ -24,9 +29,12 @@ class RoutedBrain:
         self.session={"turns":0,"out_tokens":0,"in_tokens":0,"cost":0}
         self._proc=None
         self._fresh=False
+        self.active_project=None
+        self.task_choices=[]
+        self.selected_task=None
 
     async def start(self):
-        if not shutil.which("codex"): raise RuntimeError("קודקס לא נמצא במחשב")
+        if not codex_cli(): raise RuntimeError("קודקס לא נמצא במחשב")
 
     async def allowed(self,action,target):
         if not self.gate: return False
@@ -68,11 +76,10 @@ class RoutedBrain:
     async def codex(self,query,context,metric):
         activity.phase("קודקס מכין תשובה")
         flags=["--disable", "apps","--disable","plugins","--disable","computer_use","--disable","shell_tool","--disable","unified_exec"]
-        model_args=["-m",self.model] if self.model else []
-        cmd=[shutil.which("codex"),"exec","--ignore-user-config","--ephemeral","--skip-git-repo-check","-s","read-only",*flags,
+        cmd=[codex_cli(),"exec","--ignore-user-config","--ephemeral","--skip-git-repo-check","-s","read-only",*flags,
              "-c",'forced_login_method="chatgpt"',"-c","skills.include_instructions=false","-c","include_apps_instructions=false","-c","web_search=\"disabled\"",
              "-c","model_instructions_file="+json.dumps(str(self.root/"voice-policy.txt")),
-             "-c","model_reasoning_effort="+json.dumps(self.effort),*model_args,"--output-schema",str(self.root/"voice-schema.json"),"--json","-"]
+             "-c","model_reasoning_effort="+json.dumps(self.effort),*(["-m",self.model] if self.model else []),"--output-schema",str(self.root/"voice-schema.json"),"--json","-"]
         payload={"request":query,"memory_as_data":context}
         lines=await self.process(cmd,json.dumps(payload,ensure_ascii=False))
         reply=None
@@ -81,7 +88,7 @@ class RoutedBrain:
             if event.get("type")=="turn.completed":metric["codex_usage"]=event.get("usage",{})
             item=event.get("item",{})
             if item.get("type")=="agent_message": reply=json.loads(item["text"])
-        if not reply or reply.get("kind") not in {"answer","work"}: raise RuntimeError("קודקס לא החזיר תשובה תקינה")
+        if not reply or reply.get("kind") not in {"answer","work","command"}: raise RuntimeError("קודקס לא החזיר תשובה תקינה")
         return reply
 
     async def review(self,query,context,draft,metric):
@@ -95,14 +102,15 @@ class RoutedBrain:
         metric["claude_usage"]=result.get("usage",{})
         return result["result"]
 
-    async def work(self,task,metric):
+    async def work(self,task,metric,context=None):
         activity.phase("משימת מחשב דרך קודקס")
         metric["route"]="codex-work"
-        ctx=self.journal.context(task)
-        return await execute(task,self.root,self.allowed,metric,context=ctx)
+        ctx=self.journal.context(task) if context is None else context
+        return await execute(task,self.root,self.allowed,metric,context=ctx,desktop=True)
 
-    async def route(self,text,metric):
-        stripped=text.strip().rstrip(".!?").strip()
+    async def route(self,text,metric,relay=None):
+        # relay: the user's original words, set when the chat brain translated them into one exact local command.
+        stripped=re.sub(r"[\u200e\u200f\u202a-\u202e\u2066-\u2069]","",text).strip().rstrip(".!?").strip()
         address=r"(?:א?בדלאק|בדאלק|bdalak)"
         if re.fullmatch(address,stripped,re.I):
             return "אני כאן."
@@ -111,21 +119,54 @@ class RoutedBrain:
             return "אני כאן ושומע אותך."
         stripped=re.sub(r"^(בקש מ|שאל את |חוות דעת מ)קלאוד(?= )",r"\1קלוד",stripped)
         if stripped in {"איך קוראים לך","מה השם שלך","מי אתה"}:
-            return "שלום, כאן בדלאק."
+            return "שלום, כאן BDALAK."
         if stripped in {"מה אתה יכול לעשות","מה הפקודות","עזרה"}:
-            return "אפשר לבקש משימת מחשב, לפתוח יישום, להציג חלונות או כפתורים, לשמור ולתקן זיכרון, או לבקש חוות דעת מקלוד. לשימוש במודלים אמור דוח שימוש."
+            return "אפשר לפתוח יישום, לשנות גודל חלון, להציג כפתורים ושדות, להקליד ולגלול. אמור מה כתוב בחלון ואחר כך את שם היישום. אפשר גם לומר הצג פריטים בחלון, או משימת מחשב ואחריה בקשה מורכבת."
         if stripped in {"אילו יישומים זמינים","הצג יישומים"}:
             apps=await asyncio.to_thread(windows_apps.registered)
             return f"ווינדוס מחזיק {len(apps)} רשומות בתפריט ההתחלה. אפשר לומר פתח ואחר כך את שם היישום."
         if stripped in {"אילו כלים מוגדרים","הצג חיבורי כלים"}:
             from backtalk.codex_work import configured_servers
             return "חיבורי אם סי פי שמוגדרים בקודקס כוללים "+", ".join(configured_servers())+". זמינות נבדקת בפעולה עצמה."
-        if stripped.startswith("מצב תהליך "):
+        agent_status=re.fullmatch(r"(?:תגיד[, ]+)?(?:אתה יכול (?:לבדוק )?|תבדוק (?:לי )?)?(?:מה (?:קורה|המצב) עם|האם|מצב) (?:ה)?(קלוד קוד|קלאוד קוד|קודקס)(?: שלי| מחובר| עובד)?",stripped)
+        if agent_status:
+            claude="קודקס" not in agent_status[1]
+            name="קלוד קוד" if claude else "קודקס"
+            program=shutil.which("claude") if claude else codex_cli()
+            if not program:return name+" אינו זמין בנתיב ההפעלה של בדלאק."
+            command=[program,"auth","status","--json"] if claude else [program,"login","status"]
+            check=await asyncio.to_thread(subprocess.run,command,capture_output=True,encoding="utf8",errors="replace",timeout=12,creationflags=subprocess.CREATE_NO_WINDOW)
+            if claude:
+                try: connected=json.loads(check.stdout)["loggedIn"]
+                except (ValueError,KeyError):return name+" מותקן. לא הצלחתי לאמת את החיבור לחשבון."
+            else: connected=check.returncode==0 and "logged in" in (check.stdout+check.stderr).lower()
+            return name+(" מותקן ומחובר לחשבון." if connected else " מותקן. לא זוהה חיבור פעיל לחשבון.")
+        if stripped in {"מה על הפרק","מה המשימות שלי","תעשה לי סדר במשימות","מה המשימות האחרונות שלי"}:
             from backtalk.recall import Recall
-            matches=Recall(self.root).owners(stripped.removeprefix("מצב תהליך ").strip())
+            self.task_choices=await asyncio.to_thread(Recall(self.root).recent_owners)
+            self.selected_task=None
+            if not self.task_choices:return "לא מצאתי תיקי משימה מחוברים במחשב הזה."
+            return "תיקי המשימה שעודכנו לאחרונה הם "+". ".join(f"{i}. {item['title']}" for i,item in enumerate(self.task_choices,1))+". על איזה מהם נדבר?"
+        choose=re.fullmatch(r"(?:בוא נמשיך עם |תפתח את |בחר |נדבר על )?(?:ה?משימה )?(הראשונה|השנייה|השניה|השלישית|[123])",stripped)
+        if choose and self.task_choices:
+            pos={"הראשונה":1,"השנייה":2,"השניה":2,"השלישית":3}.get(choose[1],int(choose[1]) if choose[1].isdigit() else 0)
+            if pos>len(self.task_choices):return "מספר המשימה מחוץ לרשימה שהצגתי."
+            stripped="מצב תהליך "+self.task_choices[pos-1]["thread"]
+        if self.selected_task and stripped.startswith("עדכן את המשימה "):
+            stripped="עדכן משימה "+self.selected_task+" "+stripped.removeprefix("עדכן את המשימה ")
+        project=re.fullmatch(r"(?:מצב תהליך|מה (?:נשאר )?פתוח ב(?:פרויקט |עסק )?|מה המצב ב(?:פרויקט )?)(.+)",stripped)
+        if project or (self.active_project and stripped in {"ומה נשאר פתוח","ומה המשימה הבאה","ומה עכשיו","מה נשאר פתוח שם"}):
+            from backtalk.recall import Recall
+            topic=project[1].strip() if project else self.active_project
+            self.selected_task=None
+            matches=await asyncio.to_thread(Recall(self.root).owners,topic)
+            self.active_project=topic if matches else None
+            if len(matches)!=1:self.task_choices=matches[:3]
             if not matches:return "לא נמצא תיק משימה בשם הזה. אפשר לומר חפש בשיחות ואחר כך את שם הפרויקט."
-            if len(matches)==1:return matches[0]["owner_record"]+"\n"+matches[0]["source"]
-            return "נמצאו כמה תיקי משימה. בחר מזהה אחד.\n"+"\n".join(m["title"]+" "+m["thread"] for m in matches[:10])
+            if len(matches)==1:
+                self.selected_task=matches[0]["thread"]
+                return matches[0]["owner_record"]+"\n"+matches[0]["source"]
+            return "נמצאו כמה תיקי משימה. אפשר לומר הראשונה, השנייה או השלישית.\n"+"\n".join(f"{i}. {m['title']}" for i,m in enumerate(self.task_choices,1))
         owner_update=re.fullmatch(r"עדכן משימה ([0-9a-fA-F-]{36})\s+(.+)",stripped,re.S)
         if owner_update:
             from backtalk.owner_updates import owner_path,append
@@ -154,42 +195,46 @@ class RoutedBrain:
             closing=stripped.startswith(("סגור","תסגור","הסתר","תסתיר"))
             event("monitor-command","close" if closing else "open")
             return "הסתרתי את המדדים." if closing else "המדדים על לוח המעגלים."
+        if stripped in {"פתח מנהל ריצות","פתח את מנהל הריצות","מה רץ עכשיו","מה דורש טיפול","מה דורש טיפול באייניישן","מה דורש טיפול ב-AINATION","מה השתנה בריצות","מה רץ בקודקס ובקלוד"}:
+            from backtalk.work_supervisor import snapshot,summary
+            from backtalk.desktop_session import event
+            event("monitor-command","manage")
+            data=await asyncio.to_thread(snapshot)
+            event("workloads",json.dumps(data,ensure_ascii=False))
+            if stripped=="מה השתנה בריצות":
+                return ". ".join(r["title"]+": "+r["state"] for r in data["changes"][:3]) or "לא נרשם עדיין שינוי מצב."
+            if stripped.startswith("מה דורש טיפול"):
+                pending=[r for r in data["rows"] if r["attention"] and (stripped=="מה דורש טיפול" or r["aination"])]
+                return ("יש "+str(len(pending))+" פריטים לטיפול. "+". ".join(r["title"]+": "+r["status"] for r in pending[:3])) if pending else "לא נמצאו פריטים לטיפול במקורות הזמינים."
+            return summary(data)
+        source=re.fullmatch(r"פתח ריצה מקורית ([0-9a-f]{10})",stripped)
+        if source:
+            from backtalk.work_supervisor import snapshot,open_owner
+            data=await asyncio.to_thread(snapshot)
+            target=next((r for r in data["rows"] if r["key"]==source[1]),None)
+            if not target:return "הרשומה כבר אינה ברשימת הריצות המקומית."
+            return await asyncio.to_thread(open_owner,target)
+        follow=re.fullmatch(r"משימת המשך ([0-9a-f]{10}) (.{1,1800})",stripped,re.S)
+        if follow:
+            from backtalk.work_supervisor import snapshot
+            data=await asyncio.to_thread(snapshot)
+            target=next((r for r in data["rows"] if r["key"]==follow[1]),None)
+            if target is None:return "הפריט כבר אינו ברשימת העבודה. בחר פריט עדכני במנהל הריצות."
+            details={"provider":target["lane"],"kind":target["kind"],"title":target["title"],"status":target["status"]}
+            if target["lane"]=="Claude Code":
+                metric["route"]="claude-review"
+                return await self.review(follow[2],details,"",metric)
+            return await self.work("משימת המשך: "+follow[2],metric,context=details)
         if stripped in {"מה השעה","מה השעה עכשיו"}:
             return "השעה "+time.strftime("%H:%M")
 
-        if stripped in {"אילו חלונות פתוחים","הצג חלונות","הצג חלונות פתוחים"}:
-            return "החלונות הפתוחים כוללים "+", ".join(t for _,t in windows_apps.windows()[:10])
-        if stripped in {"מה מוצג במחשבון","קרא את תוצאת המחשבון"}:
-            w=windows_apps.target("מחשבון")
-            display=await asyncio.to_thread(windows_apps.controls,w,display="CalculatorResults")
-            return display["text"]
-        control=re.fullmatch(r"הצג כפתורים בחלון (.+)",stripped)
-        click=re.fullmatch(r"לחץ על (.+?) בחלון (.+)",stripped)
-        if control or click:
-            window=windows_apps.target(control[1] if control else click[2])
-            items=await asyncio.to_thread(windows_apps.controls,window)
-            if control:return "הכפתורים כוללים "+", ".join(x["name"] for x in items if x["name"])[:1000]
-            matches=[x for x in items if windows_apps.clean(x["name"])==windows_apps.clean(click[1])]
-            if len(matches)!=1:return "לא מצאתי כפתור יחיד בשם הזה בחלון."
-            if re.search(r"שליח|שלח|רכיש|רכוש|תשלום|מחק|מחיקה|פרס[ום]|שיתו[ףפ]|send|submit|pay|delete|purchase|publish|share",matches[0]["name"],re.I):
-                return "לפעולה הזאת דרושים פרטי היעד והתוכן. אמור משימת מחשב ותאר את הפעולה המדויקת."
-            if not await self.allowed("לחיצה על כפתור",matches[0]["name"]+" בחלון "+window[1]):return "הלחיצה בוטלה."
-            outcome=await asyncio.to_thread(windows_apps.controls,window,matches[0])
-            return "ווינדוס הפעיל את הכפתור "+outcome["name"]+" בחלון "+outcome["window"]+"."
+        local = await desktop_commands.local_command(stripped, self.allowed)
+        if local is not None:
+            return local
         drive=re.fullmatch(r"(?:פרטי קובץ(?: בדרייב| דרייב)?|מה גודל הקובץ|מה שם הקובץ)\s+(https://drive\.google\.com/file/d/([A-Za-z0-9_-]{10,150})(?:/view)?(?:\?[^\s]*)?)",stripped)
         if drive and CFG.get("drive_read_link"):
             metric["route"]="direct-drive"
             return await execute("Google Drive",self.root,self.allowed,metric,drive_read=(drive[2],CFG["drive_read_link"]))
-        app=re.fullmatch(r"(?:פתח|תפתח|הפעל)(?: לי)? (?:את )?(.{1,65})",stripped)
-        if app:
-            app=await asyncio.to_thread(windows_apps.lookup,app[1])
-            if app:
-                if not await self.allowed("פתיחת יישום",app["Name"]):return "הפתיחה בוטלה."
-                return await asyncio.to_thread(windows_apps.launch,app)
-        focus=re.fullmatch(r"(?:עבור|עבור בבקשה) לחלון (.+)",stripped)
-        if focus:
-            if not await self.allowed("העברת מיקוד",focus[1]):return "המעבר בוטל."
-            return windows_apps.focus(focus[1])
         term=re.fullmatch(r"(?:הוסף למילון|למד מונח) (.+)",stripped)
         if term:
             label=term[1].strip()
@@ -228,8 +273,10 @@ class RoutedBrain:
             fact=self.journal.fact(lookup[1])
             if fact: matched.insert(0,fact[0])
             return " ".join(matched[:2])[:900] if matched else "לא נמצאה התאמה בזיכרון המקומי."
-        if stripped.startswith(("משימת מחשב ","בצע במחשב ","הפעל כלי ")):
+        if relay is None and stripped.startswith(("משימת מחשב ","בצע במחשב ","הפעל כלי ")):
             return await self.work(text,metric)
+        if relay is not None:  # the translated command matched nothing local: do the original request as work
+            return await self.work(relay,metric)
         if self._fresh:
             ctx={"current_facts":self.journal.context(text)["current_facts"]}
             self._fresh=False
@@ -247,6 +294,12 @@ class RoutedBrain:
             checked=await self.review(text,ctx,result["speech"],metric)
             return "קודקס. "+result["speech"]+" חוות הדעת של קלוד. "+checked
         if result["kind"]=="work": return await self.work(text,metric)
+        if result["kind"]=="command":
+            # Model output crosses into local commands here: only the commands the policy lists may pass.
+            command=result["speech"].strip().rstrip(".!?")
+            if not command.startswith(RELAY_COMMANDS): return await self.work(text,metric)
+            log("[router] command: "+command[:120])
+            return await self.route(command,metric,relay=text)
         return result["speech"]
 
     async def ask_stream(self,text):

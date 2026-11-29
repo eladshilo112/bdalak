@@ -62,7 +62,7 @@
     <aside class="rail system"><article><header><h2>תהליכי המחשב</h2><span class="stamp"><time id="time"></time><i class="lamp"></i></span></header>
     <div class="sort" aria-label="מיון תהליכים"><button data-sort="byCpu" aria-pressed="true">מעבד</button><button data-sort="byMemory" aria-pressed="false">זיכרון</button></div>
     <div id="processes" class="list"></div></article></aside>
-    <aside class="rail work"><article><header><h2>פעולות בדלאק</h2><small class="secondary" id="voice"></small></header><div class="list" id="active"></div><div class="history" id="history"></div></article>
+    <aside class="rail work"><article><header><h2>פעולות BDALAK</h2><small class="secondary" id="voice"></small></header><div class="list" id="active"></div><div class="history" id="history"></div></article>
     <article><h2>משימות אחרונות</h2><div class="list" id="owners"></div></article></aside>`;
   document.body.append(panel);
   const get = id => view.getElementById(id);
