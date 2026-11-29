@@ -188,7 +188,20 @@ def read_bus():
 
 
 class Handler(BaseHTTPRequestHandler):
+    def _foreign(self):
+        # A web page can point its own domain at 127.0.0.1 (DNS rebinding) or post here cross-site.
+        # Only this computer's own pages and local tools may talk to this server.
+        local = ("127.0.0.1", "localhost")
+        host = self.headers.get("Host", "").rsplit(":", 1)[0]
+        origin = self.headers.get("Origin")
+        if host in local and (not origin or origin.split("//")[-1].rsplit(":", 1)[0] in local):
+            return False
+        self.send_error(403)
+        return True
+
     def do_GET(self):
+        if self._foreign():
+            return
         path = self.path.split("?")[0]
         try:
             if path == "/state":

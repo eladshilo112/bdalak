@@ -171,8 +171,21 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _foreign(self):
+        # A web page can point its own domain at 127.0.0.1 (DNS rebinding) or post here cross-site.
+        # Only this computer's own pages and local tools may talk to this server.
+        local = ("127.0.0.1", "localhost")
+        host = self.headers.get("Host", "").rsplit(":", 1)[0]
+        origin = self.headers.get("Origin")
+        if host in local and (not origin or origin.split("//")[-1].rsplit(":", 1)[0] in local):
+            return False
+        self.send_error(403)
+        return True
+
     def do_POST(self):
         global _STATE
+        if self._foreign():
+            return
         n = int(self.headers.get("Content-Length", 0) or 0)
         body = self.rfile.read(n) if 0 < n < 262144 else b"{}"
         if self.path == "/state":
@@ -220,6 +233,8 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self):
+        if self._foreign():
+            return
         if self.path == "/config":
             # the page builds its ring name + orb bloom from this
             self._json({"name": CONFIG.get("name", "Assistant"),

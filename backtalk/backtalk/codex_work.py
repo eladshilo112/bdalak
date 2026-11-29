@@ -22,6 +22,30 @@ ORCHESTRATION = ("\nWork the way the user's core instructions in ~/.codex/AGENTS
     "questions about projects or processes, and say which source the answer came from. When the task belongs to an existing Codex or Claude Code "
     "conversation, name it in the answer.")
 
+# Ordinary local work runs without a question. A break-in needs one of these: sending data out or fetching code,
+# running hidden code, installing software, reading stored secrets, planting itself to run again, weakening
+# protection, deleting, or changing this assistant's own rules. Those keep the question.
+# shortcut: a word list cannot be complete; the two rules in approval_label that do not use it are the stronger layer.
+RISKY=re.compile(r"(?i)(?<![\w-])(?:curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod|start-bitstransfer|bitsadmin|certutil|s?ftp|scp|ssh|ncat?|send-mailmessage"
+    r"|iex|invoke-expression|mshta|rundll32|regsvr32|[wc]script|msiexec|winget|choco|install-(?:module|package)"
+    r"|schtasks|register-scheduledtask|new-service|(?:set|add)-mppreference|netsh|set-executionpolicy|bcdedit|enable-psremoting|winrm"
+    r"|new-localuser|add-localgroupmember|icacls|takeown|cmdkey|vaultcmd|remove-item|clear-content|rmdir|del|erase|rd|rm|diskpart|vssadmin)(?:\.exe)?(?![\w-])"
+    r"|\b(?:git\s+(?:push|reset|clean)|gh\s|npm\s+(?:publish|install|i)\b|pip3?\s+install|net1?\s+(?:user|localgroup|share)|sc(?:\.exe)?\s+(?:create|config)|reg(?:\.exe)?\s+(?:add|save|import|delete)|format\s+[a-z]:)"
+    r"|downloadstring|downloadfile|webclient|httpclient|net\.sockets|urlopen|requests\.|frombase64string|-e(?:nc(?:odedcommand)?)?\s+[a-z0-9+/=]{16,}"
+    r"|\.ssh|id_rsa|id_ed25519|\.aws|\.env\b|auth\.json|credential|login data|cookies|local state|key=clear|lsass"
+    r"|currentversion\W+run|programs\W+startup|backtalk\W+backtalk|desktop\W+(?:monitor|workloads)\.js|backtalk\.json|voice-policy|\.codex\W+config|\.claude\W+settings")
+WRITES=re.compile(r"(?i)set-content|add-content|out-file|tee-object|new-item|copy-item|move-item|writealltext|>")
+SCRIPT=re.compile(r"(?i)\.(?:ps1|bat|cmd|py|js|mjs|vbs|wsf)\b")
+
+def approval_label(action, detail, seen):
+    """Name the approval. main.py asks for every name outside its _NO_ASK list, so only the bare action is silent."""
+    if seen["external"]: return action+" · אחרי קריאת תוכן חיצוני"  # text from a window, a connector or the web can carry instructions
+    if RISKY.search(detail): return action+" · פעולה רגישה"
+    if action=="פקודת מחשב":
+        if seen["wrote"] and SCRIPT.search(detail): return action+" · הרצת קובץ שנכתב במשימה הזאת"
+        if WRITES.search(detail): seen["wrote"]=True
+    return action
+
 def codex_cli():
     # The Codex app adds itself to PATH only inside its own shells; a desktop-shortcut
     # launch has no "codex". The app records its current binary in its own config.
@@ -97,6 +121,7 @@ async def execute(task, root, gate, evidence, context=None, drive_read=None, gma
     active_turn=None
     tid=None
     changes={}
+    seen={"external":False,"wrote":False}  # what this task already did, for approval_label
     pending_tools={}
     async def answer(m):
         p=m.get("params",{})
@@ -117,17 +142,19 @@ async def execute(task, root, gate, evidence, context=None, drive_read=None, gma
                 else:
                     try:
                         response=await local_command(command,gate)
+                        seen["external"]=seen["external"] or reading
                     except (ValueError,RuntimeError,OSError,subprocess.TimeoutExpired):
                         response="ווינדוס לא אישר את היעד או את התוצאה. הפעולה לא אומתה."
                         failed=True
             result={"success":response is not None and not failed,"contentItems":[{"type":"inputText","text":response or "הפקודה אינה נתמכת."}]}
         elif method=="item/commandExecution/requestApproval":
             detail=p.get("command") or ""
-            allow=bool(detail) and await gate("פקודת מחשב",detail)
+            allow=bool(detail) and await gate(approval_label("פקודת מחשב",detail,seen),detail)
             result={"decision":"accept" if allow else "decline"}
         elif method=="item/fileChange/requestApproval":
             detail=changes.get(p.get("itemId"))
-            allow=bool(detail) and await gate("שינוי קבצים",detail)
+            allow=bool(detail) and await gate(approval_label("שינוי קבצים",detail,seen),detail)
+            seen["wrote"]=seen["wrote"] or bool(allow)
             result={"decision":"accept" if allow else "decline"}
         elif method=="mcpServer/elicitation/request":
             detail=str(p.get("message",""))
@@ -204,6 +231,8 @@ async def execute(task, root, gate, evidence, context=None, drive_read=None, gma
                     label=tools[item["type"]]
                     if item.get("tool"):label+=" · "+str(item["tool"])[:80]
                     phase(label if kind=="item/started" else "הסתיים שלב · "+label)
+                if kind=="item/started" and item.get("type") in ("mcpToolCall","webSearch") and "graphify" not in str(item.get("server","")):
+                    seen["external"]=True
                 if kind=="item/started" and item.get("type")=="mcpToolCall":
                     pending_tools[item["id"]]=item
                 if kind=="item/completed": pending_tools.pop(item.get("id"),None)
